@@ -7,6 +7,10 @@ import java.util.Arrays;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.concurrent.Callable;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.function.Predicate;
 
 public class TrustPilotMD5 {
@@ -23,24 +27,24 @@ public class TrustPilotMD5 {
 	 * 
 	 * */
 	
-	
+	private static TrustPilotMD5 instance;
 	private static String[] wordList;
-	private static String anagramString = "poultry outwits ants";
-	private static int[] anagramCharList = anagramToCharacterCount(anagramString.replaceAll("\\s+",""));
+	private final static String anagramString = "poultry outwits ants";
+	private final static int[] anagramCharList = anagramToCharacterCount(anagramString.replaceAll("\\s+",""));
 	private static HashMap<Integer, String[]> wordByLength = new HashMap<Integer,String[]>();
 	private static String[][] wordByLengthArray;
 	private static long[][] wordFactorizationByLengthArray;
 	private static int[] wordLengths;
-	private static HashSet<String> anagramsFound;
-	private static final int threads = 16;
+	private static final int batchSize = 4_000_000;
+	private static final int maxThreadCount = 16;
 	private static final int statusInterval = 1000;
 	private static long anagramFactorization;
 	private static int[] primes;
 	private static String messageHash = "";
-	private static ArrayList<Long> tests = new ArrayList<Long>();
+	private static ArrayList<Future<PermutationResults>> results = new ArrayList<>();
 	private static long startTime;
 	
-	private static String Easy = 	"e4820b45d2277f3844eac66c903e84be",
+	private final static String Easy = 	"e4820b45d2277f3844eac66c903e84be",
 						  Medium = 	"23170acc097c24edb98fc5488ab033fe",
 						  Hard = 	"665e5bcb0c20062fe8abaaf4628bb154";
 	
@@ -72,6 +76,8 @@ public class TrustPilotMD5 {
 	}
 	
 	public TrustPilotMD5() {
+		instance = this;
+
 		//get primes
 		ArrayList<Integer> prime = new ArrayList<Integer>();
 		for(int i=2 ; prime.size()<anagramCharList.length ; i++) if(isPrime(i)) prime.add(i);
@@ -91,16 +97,18 @@ public class TrustPilotMD5 {
 		sorter.sort(new thisCompare());
 		primes = new int[prime.size()];
 		for (int i=0;i<prime.size();i++) primes[sorter.get(i).index]=prime.get(i);
-		
+
 		//get anagram factorization
 		anagramFactorization = GetFactorization(anagramCharList);
-		System.out.println(anagramFactorization); 
+		System.out.println(anagramFactorization);
+		System.out.println(Arrays.toString(anagramCharList));
+		System.out.println(Arrays.toString(primes)); 
 		
 		//read words file to find possible anagram words
 		startTime = System.nanoTime();
 		ReadWordFile();
 		System.out.println("Added " + wordList.length + " possible words in "+(float)((System.nanoTime()-startTime)/1000)/1000+"ms");
-		
+
 		messageHash = Easy;
 		System.out.println("\nEasy hash (3 words):");
 		CompleteTest(x -> x==3);
@@ -113,27 +121,57 @@ public class TrustPilotMD5 {
 		System.out.println("\nHard hash (4 words):");
 		CompleteTest(x -> x==4);
 	}
+
+	private static long GetTotalTests() {
+		long result = 0;
+		try {
+			for (var r : results) {
+				if (r.isDone()) result += (long)(r.get().tests);
+			}
+		} catch (Exception e) {}
+		return result;
+	}
+
+	private static int GetFoundAnagramsCount() {
+		int result = 0;
+		try {
+			for (var r : results) {
+				if (r.isDone()) result += r.get().matches.size();
+			}
+		} catch (Exception e) {}
+		return result;
+	}
+
+	private static HashSet<String> GetAllFoundAnagrams() {
+		var result = new HashSet<String>();
+		try {
+			for (var r : results) {
+				if (r.isDone()) result.addAll(r.get().matches);
+			}
+		} catch (Exception e) {}
+		return result;	
+	}
 	
 	private static void CompleteTest(Predicate<Integer> countConstriction) {
 		//set stuff up
-        anagramsFound = new HashSet<String>();
-        tests.clear();
+        results.clear();
         startTime = System.nanoTime();
         
         //get word length combinations
         ArrayList<int[]> wordCounts = CoinChange(anagramString.replaceAll("\\s+","").length(),wordLengths,countConstriction);
         
         //get all anagrams impartial to word order
-        GetAllAnagrams(wordCounts,wordLengths,anagramsFound,threads);
+        GetAllAnagrams(wordCounts,wordLengths);
+		HashSet<String> anagramsFound = GetAllFoundAnagrams();
         int matches = anagramsFound.size();
-        System.out.print(GetSum(tests)+" combinations checked in "+
+        System.out.print(GetTotalTests()+" combinations checked in "+
 				(float)((System.nanoTime()-startTime)/1000000)/1000
 				+"s, of which "
 				+matches
 				+" matches were identified, translating to ");
 
         //get all permutations of anagrams (all unique anagrams) (anagrams partial to word order)
-        GetPermutationsOfMatch(anagramsFound);
+		GetPermutationsOfMatch(anagramsFound);
         int anagrams = anagramsFound.size();
         System.out.print(anagrams+" unique anagrams, of which ");
         
@@ -148,15 +186,9 @@ public class TrustPilotMD5 {
 	
 	//prints the number of combinations (amount of unique anagrams impartial to word order) checked, time, and matches (anagrams) found.
 	private static void PrintTests(int matches, int totalVariations) {
-		System.out.println(GetSum(tests)/1000000 + " million combinations checked in "+(float)((System.nanoTime()-startTime)/1000000)/1000+"s ("+matches+" matches found) ("+tests.size()+"/"+totalVariations+" word length combinations checked)");
+		System.out.println(GetTotalTests()/1000000 + " million combinations checked in "+(float)((System.nanoTime()-startTime)/1000000)/1000+"s ("+matches+" matches found) ("+totalVariations+" word length combinations to check)");
 	}
 	
-	//gets the sum of a list of longs (normally the amount of tests performed)
-	private static long GetSum(ArrayList<Long> longs) {
-		long result = 0;
-		for (long l:longs) result+=l;
-		return result;
-	}
 	
 	//gets the MD5 hash of a string
 	private static String GetHash(String s) {
@@ -365,59 +397,77 @@ public class TrustPilotMD5 {
 	
 	
 	
+	private record PermutationResults(int tests, HashSet<String> matches) {}
+	private class PermutationWorkingArrays {
+		public int[] wordLengthCounts, wordLengths;
+		public int[][] indexes;
+		public PermutationWorkingArrays(int[] wordLengthCounts, int[] wordLengths, int[][] indexes){
+			this.wordLengthCounts = wordLengthCounts;
+			this.wordLengths = wordLengths;
+			this.indexes = indexes;
+		}
+	}
+	
 	//gets all unique anagrams impartial of word order (aka. all unique combinations of words which result in an anagram)
-	private static void GetAllAnagrams(ArrayList<int[]> wordCounts, int[] wordLengths, HashSet<String> matches, int threadCount) {
-		ThreadGroup workers = new ThreadGroup("anagramFinders");
-		
+	private static void GetAllAnagrams(ArrayList<int[]> wordCounts, int[] wordLengths) {
+		var executor = Executors.newFixedThreadPool(maxThreadCount);
+
 		//create status writer (writes running test results)
         var statusWriter = new Runnable() {
         	public void run() {
         		int i=0;
         		long time = System.currentTimeMillis();
-    			while (workers.activeCount()>0) {	
+				while (results.isEmpty() || !executor.isTerminated()) {
         			//print status
-        			PrintTests(matches.size(),wordCounts.size());
-        			
+        			PrintTests(GetFoundAnagramsCount(),wordCounts.size());
+
         			//sleep thread
     				try {Thread.sleep((++i)*statusInterval-(System.currentTimeMillis()-time));} 
     				catch (InterruptedException e) {}
-        		}
+        		} 
         	}
         };
-        
-        //split up into seperate tasks (by giving out variations from coin change to different threads and checking each variation for anagrams)
-		for (int i=0;i<threadCount;i++) {
-			int k = i;
-			//create new thread with task
-    		Runnable GetSinglePermutatonAnagrams = new Runnable() {
-    			public void run() {
-    				for (int j=k;j<wordCounts.size();j+=threadCount) {
-    					HashSet<String> batchMatches = new HashSet<String>();
-        				tests.add(CheckPermutation(wordCounts.get(j),wordLengths,batchMatches));
-        				matches.addAll(batchMatches);
-    				}
-    			}
-    		};
-    		var worker = new Thread(workers,GetSinglePermutatonAnagrams);
-    		
-    		//run thread
-    		worker.start();
+
+        new Thread(statusWriter).start(); 
+		
+		results = new ArrayList<Future<PermutationResults>>();
+		
+		//split up into seperate tasks (by giving out variations from coin change to different threads and checking each variation for anagrams)
+		for (var wordCount : wordCounts) {
+			var sim = GetPreparedArrays(wordCount,wordLengths);
+			var simFrom = CloneWorkingArrays(sim);
+			long k = 0;
+
+			//we find a starting point, increment the batch size amount of times, then create a worker who starts from the start point and does the batch size amount of checks
+			while (IncrementWordIndexes(sim.wordLengthCounts,sim.indexes, sim.wordLengths)) {
+				if ((++k) % batchSize == 0) {
+					results.add(executor.submit(CheckPermutationDelegator(simFrom, batchSize)));		
+					simFrom = CloneWorkingArrays(sim);
+				};
+			}
+			results.add(executor.submit(CheckPermutationDelegator(simFrom, (int)(k%batchSize))));
     	}
 		
-		//start the status writer
-		new Thread(statusWriter).start();
-        
-        //await threads termination
-		while (workers.activeCount()>0)
-		try {Thread.sleep(40);} 
-		catch (InterruptedException e) {e.printStackTrace();}
+		executor.shutdown();
+		try {
+			executor.awaitTermination(99999, TimeUnit.SECONDS);
+		} catch (Exception e) {}
 	}
 	
+	private static PermutationWorkingArrays CloneWorkingArrays(PermutationWorkingArrays t) {
+		var temp = new int[t.indexes.length][];
+		for (int i=0;i<temp.length;i++) {
+			temp[i] = Arrays.copyOf(t.indexes[i],t.indexes[i].length);
+		}
+		return instance.new PermutationWorkingArrays(
+			Arrays.copyOf(t.wordLengthCounts,t.wordLengthCounts.length),
+			Arrays.copyOf(t.wordLengths,t.wordLengths.length),
+			temp
+		);
+	}
 	
-	//checks a single variation from coinchange 
-	private static long CheckPermutation(int[] WordLengthCounts, int[] WordLengths, HashSet<String> matches) {
+	private static PermutationWorkingArrays GetPreparedArrays(int[] WordLengthCounts, int[] WordLengths) {
 		//initialize ALOT of stuff.
-		long testsMade = 0;																//tracks the amount of combinations checked
 		int wordSizesCount = 0; for (int i:WordLengthCounts) if (i>0) wordSizesCount++;	//word arrays only containing relevant word lengths
 		int[] wordLengthCounts = new int[wordSizesCount],
 			  wordLengths = new int[wordSizesCount];
@@ -430,9 +480,23 @@ public class TrustPilotMD5 {
 		}
 		int[][] indexes = new int[wordSizesCount][];									//tracks indexes in the word arrays
 		for(int i=0;i<indexes.length;i++) indexes[i] = new int[wordLengthCounts[i]];
-		StringBuilder builder = new StringBuilder();									//to get words (StringBuilder is faster than String +=)
-		
-		do {
+		return instance.new PermutationWorkingArrays(wordLengthCounts, wordLengths, indexes);
+	}
+
+
+	private static Callable<PermutationResults> CheckPermutationDelegator(PermutationWorkingArrays arrs, int amount) {
+		Callable<PermutationResults> worker = () -> {
+			var matches = new ArrayList<String>();
+			CheckPermutation(arrs.wordLengthCounts,arrs.wordLengths,arrs.indexes,matches,amount);
+			return new PermutationResults(amount,new HashSet<String>(matches));
+		};
+		return worker;
+	}
+
+	//checks a single variation from coinchange 
+	private static void CheckPermutation(int[] wordLengthCounts, int[] wordLengths, int[][] indexes, ArrayList<String> matches, int amount) {
+		StringBuilder builder = new StringBuilder(); //to get words (StringBuilder is faster than String +=)
+		for (int k=0; k<amount;k++) {
 			//get words factorization
 			long result = 1;
 			for (int i=0;i<wordLengthCounts.length;i++) {
@@ -442,16 +506,13 @@ public class TrustPilotMD5 {
 			}
 			
 			//check if word is an anagram by doing prime factorization
-			testsMade++;
 			if (result==anagramFactorization) {
 				
 				//build anagram and add to list
 				matches.add(BuildWords(wordLengthCounts,indexes,wordLengths,builder," "));
 			}
+			RawIncrementWordIndexes(wordLengthCounts,indexes,wordLengths);
 		} 
-		//increment indexes
-		while (IncrementWordIndexes(wordLengthCounts,indexes,wordLengths));
-		return testsMade;
 	}
 	
 	//increment indexes. To prevent the list being partial to order, indexes for the same-length words are stored in an array, where when one of these indexes overflow from the word length counts, the index is set to the left index (after incrementing)
@@ -483,6 +544,25 @@ public class TrustPilotMD5 {
 		return false;
 	}
 	
+	private static void RawIncrementWordIndexes(int[] wordLengthCounts, int[][] indexes, int[] wordLengths) {
+		boolean allOverflowed;
+		for (int i,j=indexes.length-1;j>=0;j--) {
+			i = wordLengthCounts[j];
+			
+			//go backwards and increment all indexes
+			while (--i>=0 && ++indexes[j][i]>=wordByLengthArray[wordLengths[j]].length);
+			allOverflowed = (i<0); 
+			
+			while (++i<wordLengthCounts[j]) {
+				indexes[j][i] = (i>0? indexes[j][i-1]:0);
+			}
+			if (!allOverflowed) {
+				return;
+			}
+		}
+	}
+	
+
 	//gets sentence by word indexes
 	private static String BuildWords(int[] wordLengthCounts, int[][] indexes, int[] wordLengths, StringBuilder builder, String seperator) {
 		//create word
