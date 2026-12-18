@@ -14,7 +14,7 @@ public class Main {
 	 * 
 	 * */
 
-	public static final int threads = 8;
+	public static final int threads = 16;
 	public static final int statusInterval = 1000;
 	public static String anagramString = "poultry outwits ants";
 	public static String Easy = 	"e4820b45d2277f3844eac66c903e84be",

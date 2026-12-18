@@ -23,23 +23,44 @@ public class Hashing {
 	}
 	
 	//filters out all strings whose hash is not the same as the message hash
-	public static void GetHashMatches(HashSet<String> anagrams, String messageHash) {
-		String[] Anagrams = anagrams.toArray(new String[anagrams.size()]);
-		anagrams.clear();
-		
+	public static void GetHashedPermutationsOfMatch(HashSet<String> matches, String messageHash) {
+		String[] MATCHES = new String[matches.size()];
+		matches.toArray(MATCHES);
+		matches.clear();
 		ExecutorService executor = Executors.newFixedThreadPool(Main.threads);
-		var results = new ArrayList<Future<ArrayList<String>>>();
+		var results = new ArrayList<Future<HashSet<String>>>();
 		
 		for (int t=0;t<Main.threads;t++) {
 			int thread = t;
-			var runner = new Callable<ArrayList<String>>() {
-				public ArrayList<String> call() {
-					var matches = new ArrayList<String>();
-					for (int j=thread; j<Anagrams.length; j+= Main.threads) {
-						var s = Anagrams[j];
-						if(GetHash(s).equals(messageHash)) matches.add(s);
+			var runner = new Callable<HashSet<String>>() {
+				public HashSet<String> call() {
+					var permutations = new HashSet<String>();
+					for (int j=thread; j<MATCHES.length; j+= Main.threads) {
+						var match = MATCHES[j];
+						if (Hashing.GetHash(match).equals(messageHash)) permutations.add(match);
+						String[] words = match.split(" ");
+			
+						//get all permutations of combinations of words
+						int[] indexes = new int[words.length];
+						String temp;
+						int i=0;
+						while (i<words.length) {
+							if (indexes[i] < i) {
+								Main.Swap(words, i % 2 == 0 ?  0: indexes[i], i);
+								//add permutation
+								temp = String.join(" ",words);
+								if (Hashing.GetHash(temp).equals(messageHash)) permutations.add(temp);
+								
+								indexes[i]++;
+								i=0;
+							}
+							else {
+								indexes[i] = 0;
+								i++;
+							}
+						}
 					}
-					return matches;	
+					return permutations;	
 				}
 			};
 			results.add(executor.submit(runner));
@@ -54,8 +75,8 @@ public class Hashing {
 		//add new permutations
 		for(var result : results) {
 			try {
-				anagrams.addAll(result.get());
+				matches.addAll(result.get());
 			} catch (Exception e) {}
 		}
-	}
+    }
 }

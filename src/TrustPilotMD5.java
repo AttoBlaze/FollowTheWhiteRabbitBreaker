@@ -54,19 +54,14 @@ public class TrustPilotMD5 {
 		(float)((System.nanoTime()-startTime)/1000000)/1000
 		+"s, of which "
 		+matches
-		+" matches were identified, translating to ");
-		
-		//get all permutations of anagrams (all unique anagrams) (anagrams partial to word order)
-		AnagramFinding.GetPermutationsOfMatch(anagramsFound);
-		int anagrams = anagramsFound.size();
-        System.out.print(anagrams+" unique anagrams, of which ");
+		+" matches were identified, translating to, of which resulted in ");
         
         //get all hash matches 
-		Hashing.GetHashMatches(anagramsFound, messageHash);
+		Hashing.GetHashedPermutationsOfMatch(anagramsFound, messageHash);
 		String hashMatches = "";
 		for (String i:anagramsFound) hashMatches+=i+", ";
 		if (anagramsFound.size()>0) hashMatches = hashMatches.substring(0,hashMatches.length()-2);
-		System.out.println(+anagramsFound.size()+" match the hash (the whole process taking "+(float)((System.nanoTime()-startTime)/1000000)/1000+"s):\n"
+		System.out.println(+anagramsFound.size()+" permutations matching the hash (the whole process taking "+(float)((System.nanoTime()-startTime)/1000000)/1000+"s):\n"
 								+"[ "+hashMatches+" ]");
 	}
 	
