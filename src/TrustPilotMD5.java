@@ -47,27 +47,33 @@ public class TrustPilotMD5 {
 			WordGathering.SortByFactorizations(words[length],factorizations[length]);
 		}
 		
-        //get all anagrams impartial to word order
-		anagramsFound = AnagramFinding.FindAnagrams(wordLengths, countConstriction, words, factorizations, WordGathering.anagramFactorization, results);
-        int matches = anagramsFound.size();
-        System.out.print(AnagramFinding.GetFinishedResultsAmount(results)+" combinations checked in "+
-		(float)((System.nanoTime()-startTime)/1000000)/1000
-		+"s, of which "
-		+matches
-		+" matches were identified, translating to, of which resulted in ");
-        
-        //get all hash matches 
-		Hashing.GetHashedPermutationsOfMatch(anagramsFound, messageHash);
+        //get all anagrams impartial to order, make their permutations, and check their hashes
+		anagramsFound = AnagramFinding.FindAnagrams(wordLengths, countConstriction, words, factorizations, WordGathering.anagramFactorization, results, messageHash);
 		String hashMatches = "";
 		for (String i:anagramsFound) hashMatches+=i+", ";
 		if (anagramsFound.size()>0) hashMatches = hashMatches.substring(0,hashMatches.length()-2);
-		System.out.println(+anagramsFound.size()+" permutations matching the hash (the whole process taking "+(float)((System.nanoTime()-startTime)/1000000)/1000+"s):\n"
-								+"[ "+hashMatches+" ]");
+		System.out.print(
+			AnagramFinding.GetTotalTests(results)+" combinations checked in "+
+			(float)((System.nanoTime()-startTime)/1000000)/1000
+			+"s, of which "
+			+AnagramFinding.GetTotalFound(results)+ " candidates were found, creating an additional "+
+			+AnagramFinding.GetTotalPerms(results)+ " permutations, of which "
+			+AnagramFinding.GetFinishedResultsAmount(results) + " hash matches were identified, resulting in "
+			+anagramsFound.size()+" permutations matching the hash (the whole process taking "+(float)((System.nanoTime()-startTime)/1000000)/1000+"s):\n"
+			+"[ "+hashMatches+" ]\n\n"
+		);
 	}
 	
 	//prints the number of combinations (amount of unique anagrams impartial to word order) checked, time, and matches (anagrams) found.
 	public static void PrintTests(int matches, int totalVariations) {
-		System.out.println(AnagramFinding.GetFinishedResultsAmount(results)/1000000 + " million combinations checked in "+(float)((System.nanoTime()-startTime)/1000000)/1000+"s ("+matches+" matches found) ("+results.size()+"/"+totalVariations+" word length combinations checked)");
+		System.out.println(
+			AnagramFinding.GetTotalTests(results) + " combinations checked in "+
+			(float)((System.nanoTime()-startTime)/1000000)/1000+"s ("+
+			AnagramFinding.GetTotalFound(results)+" anagrams found, "+
+			AnagramFinding.GetTotalPerms(results)+" permutations) ("+
+			+totalVariations+" word length combinations to check, "+
+			AnagramFinding.GetFinishedResultsAmount(results)+" matches found)"
+		);
 	}
 	
 	//gets the sum of a list of longs (normally the amount of tests performed)

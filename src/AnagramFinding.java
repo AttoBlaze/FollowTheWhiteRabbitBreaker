@@ -13,12 +13,12 @@ import java.util.function.Predicate;
 
 public class AnagramFinding {
 
-    public static HashSet<String> FindAnagrams(int[] wordLengths, Predicate<Integer> countConstriction, String[][] words, long[][] factorizations, long anagramFactorization, ArrayList<Future<PermutationResults>> results) {
+    public static HashSet<String> FindAnagrams(int[] wordLengths, Predicate<Integer> countConstriction, String[][] words, long[][] factorizations, long anagramFactorization, ArrayList<Future<PermutationResults>> results, String messageHash) {
         //find out possible word length combinations
 		ArrayList<int[]> wordCounts = CoinChange(Main.anagramString.replaceAll("\\s+","").length(),wordLengths,countConstriction);
 
 		//get all anagrams impartial to word order
-        GetAllAnagrams(wordCounts,wordLengths, results, words, factorizations, anagramFactorization);
+        GetAllAnagrams(wordCounts,wordLengths, results, words, factorizations, anagramFactorization, messageHash);
 		return GetAllFoundAnagrams(results);
     }
 
@@ -100,7 +100,7 @@ public class AnagramFinding {
     }
 
 	//gets all unique anagrams impartial of word order (aka. all unique combinations of words which result in an anagram)
-	private static void GetAllAnagrams(ArrayList<int[]> wordCounts, int[] wordLengths, ArrayList<Future<PermutationResults>> results, String[][] words, long[][] factorizations, long anagramFactorization) {
+	private static void GetAllAnagrams(ArrayList<int[]> wordCounts, int[] wordLengths, ArrayList<Future<PermutationResults>> results, String[][] words, long[][] factorizations, long anagramFactorization, String messageHash) {
 		var executor = Executors.newFixedThreadPool(Main.threads);
 
 		//create status writer (writes running test results)
@@ -113,7 +113,7 @@ public class AnagramFinding {
         			TrustPilotMD5.PrintTests(GetFinishedResultsAmount(results),wordCounts.size());
         			
         			//sleep thread
-    				try {Thread.sleep((++i)*Main.statusInterval-(System.currentTimeMillis()-time));} 
+    				try {Thread.sleep(Math.max(1,(++i)*Main.statusInterval-(System.currentTimeMillis()-time)));} 
     				catch (InterruptedException e) {}
         		}
         	}
@@ -124,7 +124,7 @@ public class AnagramFinding {
 		
 		for (int i=0;i<Main.threads;i++) {
 			for (int j=0;j<wordCounts.size();j++) {
-				results.add(executor.submit(CandidateFinderDelegator(factorizations, words, wordCounts.get(j), wordLengths, anagramFactorization, i)));
+				results.add(executor.submit(CandidateFinderDelegator(factorizations, words, wordCounts.get(j), wordLengths, anagramFactorization, i, messageHash)));
 			}
 		}
         
@@ -145,6 +145,36 @@ public class AnagramFinding {
 		return result;
 	}
 
+	public static long GetTotalTests(ArrayList<Future<PermutationResults>> results) {
+		long result = 0;
+		try {
+			for (var r : results) {
+				if (r.isDone()) result += r.get().tests[0];
+			}
+		} catch (Exception e) {}
+		return result;
+	}
+
+	public static long GetTotalFound(ArrayList<Future<PermutationResults>> results) {
+		long result = 0;
+		try {
+			for (var r : results) {
+				if (r.isDone()) result += r.get().tests[1];
+			}
+		} catch (Exception e) {}
+		return result;
+	}
+
+	public static long GetTotalPerms(ArrayList<Future<PermutationResults>> results) {
+		long result = 0;
+		try {
+			for (var r : results) {
+				if (r.isDone()) result += r.get().tests[2];
+			}
+		} catch (Exception e) {}
+		return result;
+	}
+
 	public static HashSet<String> GetAllFoundAnagrams(ArrayList<Future<PermutationResults>> results) {
 		var result = new HashSet<String>();
 		try {
@@ -155,16 +185,16 @@ public class AnagramFinding {
 		return result;	
 	}
 
-	private static Callable<PermutationResults> CandidateFinderDelegator(long[][] Factorizations, String[][] Words, int[] countCombination, int[] WordLengths, long target, int thread) {
+	private static Callable<PermutationResults> CandidateFinderDelegator(long[][] Factorizations, String[][] Words, int[] countCombination, int[] WordLengths, long target, int thread, String messageHash) {
 		Callable<PermutationResults> worker = () -> {
-			var batch = new ArrayList<String>();
-			var tests = CandidatePermutations(batch, Factorizations, Words, countCombination, WordLengths, target, thread);
-			return new PermutationResults(tests,new HashSet<String>(batch));
+			var batch = new HashSet<String>();
+			var tests = CandidatePermutations(batch, Factorizations, Words, countCombination, WordLengths, target, thread, messageHash);
+			return new PermutationResults(tests,batch);
 		};
 		return worker;
 	}
 
-	private static long CandidatePermutations(ArrayList<String> matches, long[][] Factorizations, String[][] Words, int[] countCombination, int[] WordLengths, long target, int thread) {
+	private static long[] CandidatePermutations(HashSet<String> matches, long[][] Factorizations, String[][] Words, int[] countCombination, int[] WordLengths, long target, int thread, String messageHash) {
 		//get total amount of words
 		int wordAmount = 0;
 		for (var count : countCombination) wordAmount += count;
@@ -191,7 +221,7 @@ public class AnagramFinding {
 		//	System.out.println(prevIsSameCount[i]);
 		}
 		
-		return CheckPermutationBranches(wordCounts, wordLengths, factorizations, words, prevIsSameCount, matches, target, thread);
+		return CheckPermutationBranches(wordCounts, wordLengths, factorizations, words, prevIsSameCount, matches, target, thread, messageHash);
 	}
 	
 	private static long FindCandidatePermutations(long candidate, long target, long[][] factorizations, boolean[] prevIsSameCount, int[] workingIndexes, int index, int maxIndex, ArrayList<int[]> list) {
@@ -233,24 +263,26 @@ public class AnagramFinding {
 		return testsMade;
     }
 
-	private static long CheckPermutationBranches(int[] wordCounts, int[] wordLength, long[][] factorizations, String[][] words, boolean[] prevIsSameCount, ArrayList<String> matches, long target, int thread) {
+	private static long[] CheckPermutationBranches(int[] wordCounts, int[] wordLength, long[][] factorizations, String[][] words, boolean[] prevIsSameCount, HashSet<String> matches, long target, int thread, String messageHash) {
 		//get candidates
 		var candidates = new ArrayList<int[]>();
 		long testsMade = 0;
+		long permutationsMade = 0;
 		int[] workingIndexes = new int[wordCounts.length];
 		for(int i=thread; i<wordCounts[0]; i+= Main.threads) {
 			workingIndexes[0] = i;
 			testsMade += FindCandidatePermutations(factorizations[0][i], target, factorizations, prevIsSameCount, workingIndexes, 1, factorizations[1].length, candidates);
 		}
-
+		
 		//build anagrams and add to list
+		long anagramsFound = candidates.size();
 		StringBuilder builder = new StringBuilder();
 		for(var c : candidates) {
 			var temp = BuildWords(c,wordLength,words,builder," ");
-			matches.add(temp);
+			permutationsMade += Hashing.GetHashedPermutationsOfMatch(temp, messageHash, matches);
 		}
 		
-		return testsMade;
+		return new long[]{testsMade,anagramsFound,permutationsMade};
 	}
 
 	private static String BuildWords(int[] indexes, int[] wordLength, String[][] words, StringBuilder builder, String seperator) {
@@ -263,125 +295,4 @@ public class AnagramFinding {
 		builder.setLength(0);
 		return result;
 	}
-	
-	/*
-	//checks a single variation from coinchange 
-	private static long CheckPermutation(int[] WordLengthCounts, int[] WordLengths, HashSet<String> matches, long[][] factorizations, String[][] words, long anagramFactorization) {
-		//initialize ALOT of stuff.
-		long testsMade = 0;																//tracks the amount of combinations checked
-		int wordSizesCount = 0; for (int i:WordLengthCounts) if (i>0) wordSizesCount++;	//word arrays only containing relevant word lengths
-		int[] wordLengthCounts = new int[wordSizesCount],
-			  wordLengths = new int[wordSizesCount];
-		int index = 0; for(int i=0;i<WordLengthCounts.length;i++) {
-			if (WordLengthCounts[i]>0) {
-				wordLengthCounts[index] = WordLengthCounts[i];
-				wordLengths[index] = WordLengths[i];
-				index++;
-			}
-		}
-		int[][] indexes = new int[wordSizesCount][];									//tracks indexes in the word arrays
-		for(int i=0;i<indexes.length;i++) indexes[i] = new int[wordLengthCounts[i]];
-		StringBuilder builder = new StringBuilder();									//to get words (StringBuilder is faster than String +=)
-		
-		do {
-			//get words factorization
-			long result = 1;
-			for (int i=0;i<wordLengthCounts.length;i++) {
-				for(int j=0;j<wordLengthCounts[i];j++) {
-					result *= factorizations[wordLengths[i]][indexes[i][j]];
-				}
-			}
-			
-			//check if word is an anagram by doing prime factorization
-			testsMade++;
-			if (result==anagramFactorization) {
-				
-				//build anagram and add to list
-				matches.add(BuildWords(wordLengthCounts,indexes,wordLengths,words,builder," "));
-			}
-		} 
-		//increment indexes
-		while (IncrementWordIndexes(wordLengthCounts,indexes,wordLengths,words));
-		return testsMade;
-	}
-	
-	//increment indexes. To prevent the list being partial to order, indexes for the same-length words are stored in an array, where when one of these indexes overflow from the word length counts, the index is set to the left index (after incrementing)
-	//this creates a list of words impartial to order, as no non unique word combinations are made. This saves significant computation, especially with more same-length words.
-	//Basically, for two indexes where the word length count is 3:
-	//	[0,0] --> [0,1] --> [0,2] -->
-	//	[1,1] --> [1,2] -->
-	//	[2,2]
-	//Notice that all of these combinations are unique.
-	private static boolean IncrementWordIndexes(int[] wordLengthCounts, int[][] indexes, int[] wordLengths, String[][] wordByLengthArray) {
-		boolean allOverflowed;
-		for (int i,j=indexes.length-1;j>=0;j--) {
-			i = wordLengthCounts[j];
-			
-			//go backwards and increment all indexes
-			while (--i>=0 && ++indexes[j][i]>=wordByLengthArray[wordLengths[j]].length);
-			allOverflowed = (i<0); 
-			
-			//fix overflows
-			while (++i<wordLengthCounts[j]) {
-				indexes[j][i] = (i>0? indexes[j][i-1]:0);
-			}
-			
-			if (!allOverflowed) {
-				return true;
-			}
-		}
-		//if everything overflowed, then we have reached the end of all indexes.
-		return false;
-	}
-	
-	//gets sentence by word indexes
-	private static String BuildWords(int[] wordLengthCounts, int[][] indexes, int[] wordLengths, String[][] words, StringBuilder builder, String seperator) {
-		//create word
-		for (int i=0;i<wordLengthCounts.length;i++) {
-			for(int j=0;j<wordLengthCounts[i];j++) {
-				builder.append(words[wordLengths[i]][indexes[i][j]]);
-				builder.append(" ");
-			}
-		}
-		String result = builder.toString().substring(0,builder.toString().length()-seperator.length());
-		builder.setLength(0);
-		return result;
-	}
-		*/
-
-
-	
-	//gets all unique permutations from a list of single permutations (eg. all unique anagrams/anagrams partial to word order from a list of anagrams impartial to word order)
-	//we do list of matches so hashset actually makes sense (since Θ(1) insert)
-	//this is just Heap's algorithm to keep stuff dynamic (which was the initial goal)
-	/*public static void GetPermutationsOfMatch(HashSet<String> matches) {
-		int i;
-		String[] MATCHES = new String[matches.size()];
-		var joiner = new StringJoiner(" ");
-		matches.toArray(MATCHES);
-		for (String match: MATCHES) {
-			String[] words = match.split(" ");
-		
-			//get all permutations of combinations of words
-			int[] indexes = new int[words.length];
-			i=0;
-			while (i<words.length) {
-				if (indexes[i] < i) {
-					Main.Swap(words, i % 2 == 0 ?  0: indexes[i], i);
-					//add permutation
-					for(var word : words) {
-						joiner.add(word);
-					}
-					matches.add(joiner.toString());
-					
-					indexes[i]++;
-					i=0;
-				}
-				else {
-					indexes[i] = 0;
-					i++;
-				}
-			}
-		}
-    }*/
 }

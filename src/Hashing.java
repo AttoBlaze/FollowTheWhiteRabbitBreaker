@@ -23,60 +23,37 @@ public class Hashing {
 	}
 	
 	//filters out all strings whose hash is not the same as the message hash
-	public static void GetHashedPermutationsOfMatch(HashSet<String> matches, String messageHash) {
-		String[] MATCHES = new String[matches.size()];
-		matches.toArray(MATCHES);
-		matches.clear();
-		ExecutorService executor = Executors.newFixedThreadPool(Main.threads);
-		var results = new ArrayList<Future<HashSet<String>>>();
-		
-		for (int t=0;t<Main.threads;t++) {
-			int thread = t;
-			var runner = new Callable<HashSet<String>>() {
-				public HashSet<String> call() {
-					var permutations = new HashSet<String>();
-					for (int j=thread; j<MATCHES.length; j+= Main.threads) {
-						var match = MATCHES[j];
-						if (Hashing.GetHash(match).equals(messageHash)) permutations.add(match);
-						String[] words = match.split(" ");
-			
-						//get all permutations of combinations of words
-						int[] indexes = new int[words.length];
-						String temp;
-						int i=0;
-						while (i<words.length) {
-							if (indexes[i] < i) {
-								Main.Swap(words, i % 2 == 0 ?  0: indexes[i], i);
-								//add permutation
-								temp = String.join(" ",words);
-								if (Hashing.GetHash(temp).equals(messageHash)) permutations.add(temp);
-								
-								indexes[i]++;
-								i=0;
-							}
-							else {
-								indexes[i] = 0;
-								i++;
-							}
-						}
-					}
-					return permutations;	
-				}
-			};
-			results.add(executor.submit(runner));
+	public static int GetHashedPermutationsOfMatch(String candidate, String messageHash, HashSet<String> matches) {
+		if (Hashing.GetHash(candidate).equals(messageHash)) matches.add(candidate);
+		String[] words = candidate.split(" ");
+
+		//get all permutations of combinations of words
+		int[] indexes = new int[words.length];
+		String temp;
+		int i=0;
+		while (i<words.length) {
+			if (indexes[i] < i) {
+				Main.Swap(words, i % 2 == 0 ?  0: indexes[i], i);
+				//add permutation
+				temp = String.join(" ",words);
+				if (Hashing.GetHash(temp).equals(messageHash)) matches.add(temp);
+				
+				indexes[i]++;
+				i=0;
+			}
+			else {
+				indexes[i] = 0;
+				i++;
+			}
 		}
-		
-		//await threads termination
-		executor.shutdown();
-		try {
-			executor.awaitTermination(99999, TimeUnit.SECONDS);
-		} catch (Exception e) {}
-		
-		//add new permutations
-		for(var result : results) {
-			try {
-				matches.addAll(result.get());
-			} catch (Exception e) {}
+		return Factorial(words.length);
+	}
+
+	private static int Factorial(int n) {
+		int result = 1;
+		for (int i=1;i<=n;i++) {
+			result *= i;
 		}
-    }
+		return result;
+	}
 }
