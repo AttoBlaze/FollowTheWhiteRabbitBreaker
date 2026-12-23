@@ -11,7 +11,7 @@ public class TrustPilotMD5 {
 	public static void Perform() {
 
 		//read words file to find possible anagram words
-		startTime = System.nanoTime();
+		var startTime = System.nanoTime();
 		var wordList = WordGathering.Perform();
 		System.out.println("Added " + wordList.length + " possible words in "+(float)((System.nanoTime()-startTime)/1000)/1000+"ms");
 		
@@ -23,6 +23,8 @@ public class TrustPilotMD5 {
 
 		System.out.println("\nHard hash (4 words):");
 		CompleteTest(x -> x==4, wordList, Main.Hard);
+
+		System.out.println("Completed all challenges in "+(float)((System.nanoTime()-startTime)/1000)/1000+"ms");
 	}
 	
 	private static void CompleteTest(Predicate<Integer> countConstriction, String[] wordsRaw, String messageHash) {
